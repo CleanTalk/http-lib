@@ -308,7 +308,9 @@ class Request
 
         $context_options = [
             'http' => [
-                'timeout' => $this->getSocketTimeout(),
+                'timeout'       => $this->getSocketTimeout(),
+                // Keep the stream open on 4xx/5xx so the status code can be read
+                'ignore_errors' => true,
             ],
         ];
 
@@ -326,12 +328,32 @@ class Request
 
         $context = stream_context_create($context_options);
 
-        $response_content = @file_get_contents($url, false, $context)
-            ?: ['error' => 'FAILED_TO_USE_FILE_GET_CONTENTS'];
+        $response_content = false;
+        $info             = [];
 
-        $info = [];
-        if ( isset($http_response_header[0]) && preg_match('/\s(\d{3})/', $http_response_header[0], $matches) ) {
-            $info['http_code'] = (int) $matches[1];
+        // Read headers from stream meta data instead of $http_response_header (deprecated in PHP 8.5)
+        $stream = @fopen($url, 'rb', false, $context);
+        if ( $stream !== false ) {
+            $response_content = @stream_get_contents($stream);
+            $meta             = stream_get_meta_data($stream);
+            fclose($stream);
+
+            $headers = isset($meta['wrapper_data']) && is_array($meta['wrapper_data']) ? $meta['wrapper_data'] : [];
+            // After redirects wrapper_data holds headers of every response, the last status line is the final one
+            foreach ( $headers as $header ) {
+                if ( is_string($header) && preg_match('/^HTTP\/\S+\s+(\d{3})/i', $header, $matches) ) {
+                    $info['http_code'] = (int) $matches[1];
+                }
+            }
+
+            // Preserve file_get_contents() behaviour: HTTP errors are treated as a failed request
+            if ( isset($info['http_code']) && $info['http_code'] >= 400 ) {
+                $response_content = false;
+            }
+        }
+
+        if ( ! $response_content ) {
+            $response_content = ['error' => 'FAILED_TO_USE_FILE_GET_CONTENTS'];
         }
 
         return new Response($response_content, $info);
