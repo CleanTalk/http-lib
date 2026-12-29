@@ -334,10 +334,8 @@ class Request
         // Read headers from stream meta data instead of $http_response_header (deprecated in PHP 8.5)
         $stream = @fopen($url, 'rb', false, $context);
         if ( $stream !== false ) {
-            $response_content = @stream_get_contents($stream);
-            $meta             = stream_get_meta_data($stream);
-            fclose($stream);
-
+            // Headers are already received after fopen(), so the status is known before reading the body
+            $meta    = stream_get_meta_data($stream);
             $headers = isset($meta['wrapper_data']) && is_array($meta['wrapper_data']) ? $meta['wrapper_data'] : [];
             // After redirects wrapper_data holds headers of every response, the last status line is the final one
             foreach ( $headers as $header ) {
@@ -346,10 +344,11 @@ class Request
                 }
             }
 
-            // Preserve file_get_contents() behaviour: HTTP errors are treated as a failed request
-            if ( isset($info['http_code']) && $info['http_code'] >= 400 ) {
-                $response_content = false;
+            // Preserve file_get_contents() behaviour: HTTP errors are treated as a failed request, the body is not read
+            if ( ! isset($info['http_code']) || $info['http_code'] < 400 ) {
+                $response_content = @stream_get_contents($stream);
             }
+            fclose($stream);
         }
 
         if ( ! $response_content ) {
